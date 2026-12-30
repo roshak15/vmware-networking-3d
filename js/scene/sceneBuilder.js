@@ -27,11 +27,11 @@ const NAS_POS = new THREE.Vector3(2.48, 0.0, 0.62);
 const INET_POS = new THREE.Vector3(2.58, 0.42, -0.88);
 
 export const CAMERA_PRESETS = {
-  overview: { pos: [0.65, 2.75, 5.45], target: [0.32, 1.25, 0.05] },
-  host:     { pos: [-1.15, 1.35, 2.45], target: [-1.35, 0.72, 0.12] },
-  vswitches:{ pos: [-1.25, 2.35, 2.55], target: [-1.35, 1.55, 0.12] },
-  vms:      { pos: [-1.25, 2.90, 3.15], target: [-1.35, 2.30, 0.10] },
-  lan:      { pos: [1.95, 1.55, 2.75], target: [1.85, 0.35, 0.05] },
+  overview: { pos: [0.18, 3.40, 7.85], target: [0.06, 1.25, 0.08] },
+  host:     { pos: [-1.15, 1.35, 2.55], target: [-1.35, 0.72, 0.12] },
+  vswitches:{ pos: [-1.25, 2.40, 2.85], target: [-1.35, 1.55, 0.12] },
+  vms:      { pos: [-1.25, 2.95, 3.55], target: [-1.35, 2.35, 0.10] },
+  lan:      { pos: [1.95, 1.60, 3.05], target: [1.85, 0.38, 0.05] },
 };
 
 const VSWITCH_LAYOUT = [
@@ -424,7 +424,7 @@ export class VmwareScene3D {
     this.staticLabels = [
       { id: "lbl-host",   title: "Host PC • eth0 (192.168.1.10)",   pos: new THREE.Vector3(HOST_POS.x, 0.08, HOST_POS.z + 0.56), accent: "#38bdf8", entity: { type: "host", id: "host_pc" } },
       { id: "lbl-router", title: "LAN Router (192.168.1.1)",        pos: new THREE.Vector3(ROUTER_POS.x, 0.92, ROUTER_POS.z), accent: "#38bdf8", entity: { type: "router", id: "router" } },
-      { id: "lbl-nas",    title: "LAN Peer / NAS (192.168.1.50)",   pos: new THREE.Vector3(NAS_POS.x, 0.72, NAS_POS.z), accent: "#22c55e", entity: { type: "nas", id: "nas" } },
+      { id: "lbl-nas",    title: "LAN NAS (192.168.1.50)",          pos: new THREE.Vector3(NAS_POS.x, 0.72, NAS_POS.z), accent: "#22c55e", entity: { type: "nas", id: "nas" } },
       { id: "lbl-inet",   title: "Internet / WAN (8.8.8.8)",        pos: new THREE.Vector3(INET_POS.x, INET_POS.y + 0.95, INET_POS.z), accent: "#f59e0b", entity: { type: "internet", id: "internet" } },
     ];
   }

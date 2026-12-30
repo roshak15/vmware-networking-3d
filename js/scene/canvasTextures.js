@@ -22,6 +22,7 @@ export function createVmScreenTexture(vm) {
   canvas.width = 512;
   canvas.height = 320;
   const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   updateVmScreenTexture(tex, vm);
@@ -120,6 +121,7 @@ export function createVSwitchTexture(vnet, vmCount = 0) {
   canvas.width = 512;
   canvas.height = 256;
   const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
   updateVSwitchTexture(tex, vnet, vmCount);
