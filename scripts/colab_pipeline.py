@@ -111,9 +111,34 @@ cam.rotation_euler = (Vector((0.06, 0.01, 0.21)) - cam.location).to_track_quat("
         print(f"WebP render: {w.name} ({w.stat().st_size / 1024:.1f} KB)")
 
 
+def cmd_container() -> None:
+    # 1. Preview contact sheet
+    sp_prev = bundle_script("container_unit", False, "prev_container.py")
+    res_p = run_blender("vmw_ct_unit", sp_prev, "preview")
+    shutil.copy2(Path(res_p["downloaded_files"][0]), SCRATCH / "quad_container_unit.jpg")
+
+    # 2. Export clean container_unit.glb (no floor/lights/transmission)
+    sp_glb = bundle_script("container_unit", True, "glb_container.py")
+    res_g = run_blender("vmw_ct_unit_glb", sp_glb, "final", ["--export-glb", "--width", "64", "--height", "64", "--samples", "1"])
+    glb_src = next(Path(p) for p in res_g["downloaded_files"] if p.endswith(".glb"))
+    dest = MODELS_OUT / "container_unit.glb"
+    shutil.copy2(glb_src, dest)
+    dest.chmod(0o644)
+    print(f"Exported {dest} ({dest.stat().st_size / 1024:.1f} KB)")
+
+    # 3. Updated 4-layer hero Cycles WebP render
+    sp_hero = bundle_script("hero_scene", False, "render_hero_4layer.py")
+    res_h = run_blender("vmw_hero_4layer", sp_hero, "final", ["--width", "1920", "--height", "1080", "--samples", "192"])
+    png_h = Path(res_h["downloaded_files"][0])
+    out_w = RENDERS_OUT / "hero_vmware_arch.webp"
+    Image.open(png_h).convert("RGB").save(out_w, "WEBP", quality=88, method=6)
+    out_w.chmod(0o644)
+    print(f"Updated 4-layer hero render: {out_w} ({out_w.stat().st_size / 1024:.1f} KB)")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("step", choices=["previews", "glbs", "renders"])
+    ap.add_argument("step", choices=["previews", "glbs", "renders", "container"])
     args = ap.parse_args()
     if args.step == "previews":
         cmd_previews()
@@ -121,3 +146,5 @@ if __name__ == "__main__":
         cmd_export_glbs()
     elif args.step == "renders":
         cmd_renders()
+    elif args.step == "container":
+        cmd_container()

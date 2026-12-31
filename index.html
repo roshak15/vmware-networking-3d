@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>VMware Workstation Pro — 3D Simulátor virtuálních sítí</title>
-  <meta name="description" content="Interaktivní 3D vizualizace Host PC, VMware Workstation Pro, dynamicky přidávaných VM1–VM6 a všech 6 síťových režimů (Bridged, NAT, Host-Only, Custom, LAN Segment, Disconnected) dle oficiální dokumentace." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Crect x='14' y='34' width='36' height='18' rx='4' fill='%231e293b' stroke='%2338bdf8' stroke-width='3'/%3E%3Crect x='16' y='12' width='14' height='12' rx='3' fill='%2322c55e'/%3E%3Crect x='34' y='12' width='14' height='12' rx='3' fill='%23a855f7'/%3E%3Cpath d='M23 24v10M41 24v10' stroke='%2394a3b8' stroke-width='3'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="css/style.css?v=1" />
+  <title>Multi-Hypervisor &amp; Container Networking — 3D Simulátor</title>
+  <meta name="description" content="Interaktivní 4vrstvý 3D simulátor sítí pro VMware Workstation Pro, Microsoft Hyper-V a Linux KVM / libvirt včetně kontejnerů Docker, Podman a LXC s validací kolizí portů." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Crect x='14' y='38' width='36' height='16' rx='4' fill='%231e293b' stroke='%2338bdf8' stroke-width='3'/%3E%3Crect x='14' y='19' width='16' height='11' rx='3' fill='%2322c55e'/%3E%3Crect x='34' y='19' width='16' height='11' rx='3' fill='%23a855f7'/%3E%3Crect x='22' y='6' width='20' height='8' rx='2' fill='%230ea5e9'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css?v=3" />
   <script type="importmap">
     {
       "imports": {
@@ -18,7 +18,7 @@
 </head>
 <body>
   <div id="app">
-    <canvas id="scene-canvas" aria-label="Interaktivní 3D vizualizace VMware Workstation Pro a virtuálních sítí"></canvas>
+    <canvas id="scene-canvas" aria-label="Interaktivní 4vrstvá 3D vizualizace hypervizorů a kontejnerů"></canvas>
 
     <!-- Minimal floating 3D anchor labels (Host PC, Router, NAS, Internet) -->
     <div id="labels-layer" aria-label="Popisky hlavních síťových uzlů"></div>
@@ -27,8 +27,8 @@
     <div id="loading-overlay">
       <div class="loader-card">
         <div class="spinner"></div>
-        <div class="loader-title">Načítám 3D laboratoř VMware…</div>
-        <div class="loader-sub">Host PC • vSwitche (VMnet0/1/2/8/LAN) • VM1–VM6</div>
+        <div class="loader-title">Načítám 3D síťovou laboratoř…</div>
+        <div class="loader-sub">Host PC • vSwitche • VM1–VM6 • Docker / Podman / LXC</div>
         <div class="progress-track">
           <div id="progress-fill" class="progress-fill"></div>
         </div>
@@ -36,77 +36,108 @@
       </div>
     </div>
 
-    <!-- Top Navigation Bar -->
+    <!-- Top Navigation Bar (Desktop single-row fit guaranteed at 1280x800) -->
     <header class="topbar glass">
       <div class="brand">
-        <div class="brand-badge" aria-hidden="true">VM</div>
+        <div id="brand-badge" class="brand-badge" aria-hidden="true">VM</div>
         <div class="brand-text">
-          <h1>VMware Workstation Pro</h1>
-          <span class="subtitle">3D Virtuální sítě • Bridged, NAT, Host-Only, Custom &amp; LAN Segment</span>
+          <h1 id="brand-title">VMware Workstation Pro</h1>
+          <span id="brand-subtitle" class="subtitle">Multi-Hypervisor • VMware / Hyper-V / KVM + Kontejnery</span>
         </div>
       </div>
+
+      <!-- Desktop Hypervisor Switcher -->
+      <div class="hv-switcher hv-desktop" role="group" aria-label="Přepínač hypervizoru">
+        <button type="button" class="hv-btn active" data-hv="vmware" style="--hv-col:#38bdf8">VMware</button>
+        <button type="button" class="hv-btn" data-hv="hyperv" style="--hv-col:#00a4ef">Hyper-V</button>
+        <button type="button" class="hv-btn" data-hv="kvm" style="--hv-col:#f97316">KVM / libvirt</button>
+      </div>
+
       <div class="topbar-actions">
-        <button id="btn-add-vm-top" class="btn-primary" type="button" title="Přidat další virtuální stroj nad PC (max 6)">
-          + Přidat VM <span id="vm-count-badge" class="count-pill">3/6</span>
+        <button id="btn-open-builder" class="btn-primary" type="button" title="Otevřít boční konfigurátor VM a kontejnerů">
+          + Stavět <span id="vm-count-badge" class="count-pill">3/6</span>
         </button>
         <button id="btn-gallery" class="btn-chip" type="button" title="Blender Cycles rendery a 360° video">
-          Renders &amp; 360°
+          Renders
         </button>
         <a
-          class="btn-chip hide-xs"
+          id="docs-link"
+          class="btn-chip hide-md"
           href="https://techdocs.broadcom.com/us/en/vmware-cis/desktop-hypervisors/workstation-pro/17-0/using-vmware-workstation-pro/configuring-network-connections/understanding-common-networking-configurations.html"
           target="_blank"
           rel="noopener noreferrer"
-          title="Oficiální dokumentace VMware Workstation Pro"
+          title="Oficiální dokumentace aktivního hypervizoru"
         >
-          VMware Docs ↗
+          Docs ↗
         </a>
-        <button id="btn-inspector-toggle" class="btn-icon" type="button" aria-label="Zobrazit nebo skrýt inspektor" title="Inspektor a Virtual Network Editor">
+        <button id="btn-inspector-toggle" class="btn-icon" type="button" aria-label="Zobrazit nebo skrýt inspektor" title="Inspektor sítě">
           ☰
         </button>
       </div>
     </header>
 
-    <!-- Live Packet Inspector Ticker (appears during Ping / Packet Simulation) -->
+    <!-- Mobile 3-Column Hypervisor Switcher Bar (<960px) -->
+    <div class="hv-switcher hv-mobile glass" role="group" aria-label="Přepínač hypervizoru (mobil)">
+      <button type="button" class="hv-btn active" data-hv="vmware" style="--hv-col:#38bdf8">VMware</button>
+      <button type="button" class="hv-btn" data-hv="hyperv" style="--hv-col:#00a4ef">Hyper-V</button>
+      <button type="button" class="hv-btn" data-hv="kvm" style="--hv-col:#f97316">KVM</button>
+    </div>
+
+    <!-- Live Packet Inspector Ticker -->
     <div id="packet-ticker" class="packet-ticker glass hidden" role="status" aria-live="polite">
       <span id="ticker-dot" class="ticker-dot"></span>
       <div class="ticker-body">
         <div id="ticker-title" class="ticker-title">Připraveno k testu paketu</div>
-        <div id="ticker-sub" class="ticker-sub">Vyber zdroj a cíl v pravém panelu nebo spodní liště</div>
+        <div id="ticker-sub" class="ticker-sub">Vyber zdroj, cíl a případný port v pravém inspektoru</div>
       </div>
       <button id="btn-ticker-close" class="btn-icon-sm" type="button" aria-label="Zavřít stav paketu">✕</button>
     </div>
 
+    <!-- Left Side Configurator Drawer (#builder-drawer): Create VM / Container + Port Validator + CLI -->
+    <aside id="builder-drawer" class="builder-drawer glass collapsed" aria-label="Konfigurátor VM a kontejnerů">
+      <div class="drawer-header">
+        <span class="sheet-handle mobile-only" aria-hidden="true"></span>
+        <span class="drawer-title">Konfigurátor VM &amp; Kontejnerů</span>
+        <button id="btn-builder-close" class="btn-icon-sm" type="button" aria-label="Zavřít konfigurátor">✕</button>
+      </div>
+      <div class="builder-tabs" role="tablist">
+        <button class="btab active" type="button" role="tab" data-btab="vm" aria-selected="true">Nová VM</button>
+        <button class="btab" type="button" role="tab" data-btab="ct" aria-selected="false">Nový Kontejner</button>
+      </div>
+      <div class="btab-panel active" data-bpanel="vm" id="builder-vm-panel"></div>
+      <div class="btab-panel" data-bpanel="ct" id="builder-ct-panel"></div>
+    </aside>
+
     <!-- Right Inspector / Mobile Bottom Sheet -->
-    <aside id="inspector" class="inspector glass" aria-label="Ovládací panel VMware">
+    <aside id="inspector" class="inspector glass" aria-label="Inspektor virtuální sítě">
       <div class="inspector-mobile-bar">
         <span class="sheet-handle" aria-hidden="true"></span>
-        <span class="inspector-mobile-title">VMware Inspektor &amp; Síť</span>
+        <span class="inspector-mobile-title">Inspektor sítě &amp; Test</span>
         <button id="btn-inspector-close" class="btn-icon-sm" type="button" aria-label="Sbalit panel">✕</button>
       </div>
 
-      <!-- 3 Clean Inspector Tabs -->
+      <!-- 3 Inspector Tabs -->
       <div class="inspector-tabs" role="tablist">
-        <button class="itab active" type="button" role="tab" data-itab="vms" aria-selected="true">VM &amp; Síť</button>
-        <button class="itab" type="button" role="tab" data-itab="vnet" aria-selected="false">Virtual Network Editor</button>
+        <button class="itab active" type="button" role="tab" data-itab="vms" aria-selected="true">VM &amp; CT</button>
+        <button class="itab" type="button" role="tab" data-itab="vnet" aria-selected="false" id="tab-vnet-label">Virtual Network Editor</button>
         <button class="itab" type="button" role="tab" data-itab="matrix" aria-selected="false">Matice</button>
       </div>
 
-      <!-- TAB 1: Dynamic VMs + Selected VM Network Settings + Packet Test -->
+      <!-- TAB 1: Dynamic VMs + Containers + Selected Detail + Packet Test -->
       <div class="itab-panel active" data-ipanel="vms">
-        <!-- VM Roster Pills -->
         <section class="panel-block">
           <div class="block-head">
-            <h2>Virtuální stroje nad PC</h2>
-            <button id="btn-add-vm" class="btn-mini btn-accent" type="button">+ Přidat VM</button>
+            <h2>Virtuální stroje &amp; kontejnery</h2>
+            <button id="btn-add-ct-quick" class="btn-mini btn-accent" type="button">+ Kontejner</button>
           </div>
           <div id="vm-chips" class="vm-chips" role="list"></div>
+          <div id="ct-chips" class="ct-chips" role="list"></div>
         </section>
 
-        <!-- Dynamic Selected Entity Details (VM Settings / vSwitch / Host / Router / NAS / Internet) -->
+        <!-- Selected Entity Details -->
         <section id="entity-detail" class="panel-block"></section>
 
-        <!-- Live 3D Ping / Packet Test -->
+        <!-- Live 3D Ping / TCP / Container Port Test -->
         <section class="panel-block ping-block">
           <div class="block-head">
             <h2>Odeslat testovací paket (3D)</h2>
@@ -121,6 +152,10 @@
               <select id="ping-dst"></select>
             </label>
           </div>
+          <label class="field" style="margin-bottom:8px">
+            <span>Cílový port (volitelné, např. 8080 pro 2-úrovňový DNAT)</span>
+            <input id="ping-port" type="number" min="1" max="65535" placeholder="auto (první publikovaný port)" />
+          </label>
           <div class="ping-actions">
             <button id="btn-send-packet" class="btn-primary btn-full" type="button">▶ Odeslat paket (Ping / TCP)</button>
           </div>
@@ -128,35 +163,35 @@
         </section>
       </div>
 
-      <!-- TAB 2: Virtual Network Editor (VMnet0, VMnet8, VMnet1, VMnet2, LAN Segment + NAT Table) -->
+      <!-- TAB 2: Context-Aware Network Editor -->
       <div class="itab-panel" data-ipanel="vnet">
         <section class="panel-block">
           <div class="block-head">
-            <h2>Virtual Network Editor</h2>
+            <h2 id="vnet-editor-heading">Virtual Network Editor</h2>
             <button id="btn-vnet-reset" class="btn-mini" type="button">Výchozí</button>
           </div>
           <p class="muted-note">
-            Úpravy služeb VMware (DHCP, Host Virtual Adapter, NAT Port Forwarding a linka fyzické eth0) se ihned promítnou do 3D kabeláže i IP adres VM.
+            Úpravy síťových přepínačů aktivního hypervizoru (DHCP, Host adaptér, AllowManagementOS, New-NetNat, Routed statická routa, Macvtap, Port Forwarding) se ihned projeví ve 3D.
           </p>
           <div id="vnet-editor-list" class="vnet-list"></div>
         </section>
 
         <section class="panel-block">
           <div class="block-head">
-            <h2>NAT Translation Table (VMnet8)</h2>
+            <h2>NAT Translation Table</h2>
           </div>
           <div id="nat-table-wrap" class="nat-table-wrap"></div>
         </section>
       </div>
 
-      <!-- TAB 3: Official Reachability Matrix -->
+      <!-- TAB 3: Dynamic Official Reachability Matrix -->
       <div class="itab-panel" data-ipanel="matrix">
         <section class="panel-block">
           <div class="block-head">
-            <h2>Matice dosažitelnosti (VMware Docs)</h2>
+            <h2 id="matrix-heading">Matice dosažitelnosti (VMware Docs)</h2>
           </div>
           <p class="muted-note">
-            Přehled komunikace podle oficiální dokumentace VMware Workstation Pro (17.x / 25H2 / 26H1).
+            Srovnání síťových režimů aktivního hypervizoru podle oficiální dokumentace.
           </p>
           <div class="matrix-scroll">
             <table class="reach-table">
@@ -170,78 +205,28 @@
                   <th>Internet</th>
                 </tr>
               </thead>
-              <tbody>
-                <tr>
-                  <td><span class="dot" style="background:#38bdf8"></span>Bridged (VMnet0)</td>
-                  <td class="ok">Ano</td>
-                  <td class="ok">Ano</td>
-                  <td class="ok">Ano</td>
-                  <td class="ok">Ano</td>
-                  <td class="ok">Ano</td>
-                </tr>
-                <tr>
-                  <td><span class="dot" style="background:#22c55e"></span>NAT (VMnet8)</td>
-                  <td class="ok">Ano</td>
-                  <td class="cond">Host Ad.*</td>
-                  <td class="ok">Ano (NAT)</td>
-                  <td class="cond">Port Fwd</td>
-                  <td class="ok">Ano</td>
-                </tr>
-                <tr>
-                  <td><span class="dot" style="background:#a855f7"></span>Host-Only (VMnet1)</td>
-                  <td class="ok">Ano</td>
-                  <td class="cond">Host Ad.*</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                </tr>
-                <tr>
-                  <td><span class="dot" style="background:#f59e0b"></span>Custom (VMnet2)</td>
-                  <td class="ok">Ano</td>
-                  <td class="cond">Volitelně</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                </tr>
-                <tr>
-                  <td><span class="dot" style="background:#f43f5e"></span>LAN Segment</td>
-                  <td class="cond">L2 (Stat.)</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne*</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne*</td>
-                </tr>
-                <tr>
-                  <td><span class="dot" style="background:#64748b"></span>Disconnected</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                  <td class="no">Ne</td>
-                </tr>
-              </tbody>
+              <tbody id="matrix-tbody"></tbody>
             </table>
           </div>
-          <p class="muted-note" style="margin-top:8px">
-            * U <strong>LAN Segmentu</strong> bez DHCP dostanou VM adresu <code>APIPA 169.254.x.x</code>. Zapnutím role <strong>Multi-NIC Router VM</strong> u jiné VM (NIC1=NAT, NIC2=LAN-Lab-A) lze segment bezpečně naroutovat ven na Internet.
-          </p>
+          <p id="matrix-note" class="muted-note" style="margin-top:8px"></p>
         </section>
       </div>
     </aside>
 
-    <!-- Mobile Quick Open Inspector Pill (shown when bottom-sheet is collapsed on <960px) -->
+    <!-- Mobile Quick Open Inspector Pill -->
     <button id="btn-mobile-sheet" class="mobile-sheet-pill glass" type="button">
       <span class="dot-live"></span>
-      <span id="mobile-sheet-label">VM1 • NAT (VMnet8) ▲</span>
+      <span id="mobile-sheet-label">VM1 • NAT ▲</span>
     </button>
 
-    <!-- Compact Bottom Controls Dock (Fits 1280x800 cleanly on 1 row, fade-scroll on 390px) -->
+    <!-- Compact Bottom Controls Dock -->
     <div class="dock-shell glass">
       <div id="dock-scroll" class="dock-scroll">
         <button class="dock-btn active" type="button" data-cam="overview">Přehled</button>
         <button class="dock-btn" type="button" data-cam="host">Host PC</button>
         <button class="dock-btn" type="button" data-cam="vswitches">vSwitche</button>
         <button class="dock-btn" type="button" data-cam="vms">VM Oblak</button>
+        <button class="dock-btn" type="button" data-cam="containers">Kontejnery</button>
         <button class="dock-btn" type="button" data-cam="lan">LAN &amp; WAN</button>
         <span class="dock-sep" aria-hidden="true"></span>
         <button id="btn-sidepanel" class="dock-btn active" type="button" aria-pressed="true">Bočnice: Otevřená</button>
@@ -251,7 +236,7 @@
       </div>
     </div>
 
-    <!-- Gallery Modal (Lightweight Cycles .webp renders + 360° Turntable MP4) -->
+    <!-- Gallery Modal -->
     <div id="gallery-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="gallery-title">
       <div id="gallery-backdrop" class="modal-backdrop"></div>
       <div class="modal-content glass">
@@ -260,14 +245,14 @@
           <button id="btn-gallery-close" class="btn-icon-sm" type="button" aria-label="Zavřít galerii">✕</button>
         </div>
         <div class="modal-tabs">
-          <button class="gtab active" type="button" data-gtab="hero">Architektura FullHD</button>
+          <button class="gtab active" type="button" data-gtab="hero">4vrstvá architektura</button>
           <button class="gtab" type="button" data-gtab="nic">Detail Host PC &amp; eth0</button>
           <button class="gtab" type="button" data-gtab="vm">Detail 3D VM</button>
           <button class="gtab" type="button" data-gtab="video">360° Turntable MP4</button>
         </div>
         <div class="modal-body">
           <div class="gpanel active" data-gpanel="hero">
-            <img src="assets/renders/hero_vmware_arch.webp?v=1" alt="VMware Workstation Pro 3D architektura — Host PC, vSwitche a virtuální stroje" loading="lazy" />
+            <img src="assets/renders/hero_vmware_arch.webp?v=2" alt="4vrstvá 3D architektura — Host PC, vSwitche, VM a kontejnery" loading="lazy" />
           </div>
           <div class="gpanel" data-gpanel="nic">
             <img src="assets/renders/detail_host_nic.webp?v=1" alt="Detail vnitřku Host PC, chladiče CPU a PCIe síťové karty eth0" loading="lazy" />
@@ -283,6 +268,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js?v=1"></script>
+  <script type="module" src="js/main.js?v=3"></script>
 </body>
 </html>

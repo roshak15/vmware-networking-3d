@@ -241,6 +241,7 @@ MAT_PCB_DARK = make_pbr_mat("Mat_PCB_Dark_ATX", (0.04, 0.07, 0.10, 1.0), roughne
 MAT_NIC_PCB = make_pbr_mat("Mat_NIC_Green_PCB", (0.03, 0.24, 0.13, 1.0), roughness=0.34, coat_weight=0.25)
 MAT_GOLD = make_pbr_mat("Mat_Gold_Contact", (0.88, 0.68, 0.20, 1.0), metallic=1.0, roughness=0.18)
 MAT_CYAN_GLOW = make_pbr_mat("Mat_LED_Cyan", (0.22, 0.74, 0.97, 1.0), roughness=0.15, emission_color=(0.22, 0.74, 0.97, 1.0), emission_strength=3.2)
+MAT_SKY_GLOW = make_pbr_mat("Mat_CT_Docker_Blue", (0.055, 0.647, 0.914, 1.0), metallic=0.35, roughness=0.25, emission_color=(0.055, 0.647, 0.914, 1.0), emission_strength=0.9)
 MAT_GREEN_GLOW = make_pbr_mat("Mat_LED_Green", (0.13, 0.77, 0.37, 1.0), roughness=0.15, emission_color=(0.13, 0.77, 0.37, 1.0), emission_strength=3.2)
 MAT_PURPLE_GLOW = make_pbr_mat("Mat_LED_Purple", (0.66, 0.33, 0.97, 1.0), roughness=0.15, emission_color=(0.66, 0.33, 0.97, 1.0), emission_strength=3.0)
 MAT_AMBER_GLOW = make_pbr_mat("Mat_LED_Amber", (0.96, 0.62, 0.04, 1.0), roughness=0.15, emission_color=(0.96, 0.62, 0.04, 1.0), emission_strength=3.0)
@@ -251,6 +252,7 @@ MAT_HOST_MOBO_UV = make_textured_mat("Mat_Host_Mobo_UV", "tex_host_mobo.png", ro
 MAT_HYPERVISOR_UV = make_textured_mat("Mat_Hypervisor_Deck_UV", "tex_hypervisor_deck.png", roughness=0.20, coat_weight=0.45, emission_strength=0.32)
 MAT_VM_SCREEN_UV = make_textured_mat("Mat_VM_Screen_UV", "tex_vm_screen_default.png", roughness=0.16, coat_weight=0.35, emission_strength=0.65)
 MAT_VSWITCH_UV = make_textured_mat("Mat_VSwitch_Plate_UV", "tex_vswitch_default.png", roughness=0.22, coat_weight=0.35, emission_strength=0.40)
+MAT_CT_SCREEN_UV = make_textured_mat("Mat_CT_Screen_UV", "tex_container_screen_default.png", roughness=0.16, coat_weight=0.35, emission_strength=0.65)
 
 
 # ---------------------------------------------------------------------------
@@ -561,6 +563,68 @@ def setup_studio(cam_loc, cam_target, floor_radius=0.95, floor_z=-0.002, lens=46
 
 
 # ---------------------------------------------------------------------------
+# MODEL 4: Compact Isometric Container Capsule (Docker / Podman / LXC)
+# Envelope: 0.24 (X) x 0.17 (Y) x 0.15 (Z), pivot Z=0 at bottom Anchor_CT_Net
+# ---------------------------------------------------------------------------
+def build_container_unit(name_prefix="", offset=(0.0, 0.0, 0.0), frame_mat=None):
+    root = make_empty(f"{name_prefix}CT_Root", offset) if offset != (0.0, 0.0, 0.0) else None
+    fmat = frame_mat or MAT_SKY_GLOW
+
+    # 1. CT_Body: dark anodized container housing with 3 shipping-container side ribs
+    bm = bmesh.new()
+    add_box(bm, (0.0, 0.006, 0.080), (0.236, 0.152, 0.132), mat_idx=0, bevel_w=0.008)
+    for side in (-1.0, 1.0):
+        for k in (-1, 0, 1):
+            add_box(bm, (side * 0.119, 0.014 + k * 0.036, 0.080), (0.006, 0.014, 0.104), mat_idx=1, bevel_w=0.001)
+    # Recessed top ventilation grid plate
+    add_box(bm, (0.0, 0.010, 0.147), (0.194, 0.112, 0.006), mat_idx=2)
+    finalize_obj(f"{name_prefix}CT_Body", bm, [MAT_CASE_DARK, MAT_CASE_TRIM, MAT_CASE_INTERIOR], smooth=False, parent=root)
+
+    # 2. CT_Runtime_Frame: beveled perimeter collar & bottom connector ring tinted per runtime
+    bm_fr = bmesh.new()
+    # Top frame bars
+    add_box(bm_fr, (0.0, -0.068, 0.145), (0.240, 0.010, 0.009), mat_idx=0, bevel_w=0.002)
+    add_box(bm_fr, (0.0, +0.080, 0.145), (0.240, 0.010, 0.009), mat_idx=0, bevel_w=0.002)
+    add_box(bm_fr, (-0.116, 0.006, 0.145), (0.010, 0.154, 0.009), mat_idx=0, bevel_w=0.002)
+    add_box(bm_fr, (+0.116, 0.006, 0.145), (0.010, 0.154, 0.009), mat_idx=0, bevel_w=0.002)
+    # Bottom corner rails
+    add_box(bm_fr, (0.0, -0.068, 0.016), (0.240, 0.010, 0.008), mat_idx=0, bevel_w=0.0015)
+    add_box(bm_fr, (-0.116, 0.006, 0.016), (0.010, 0.154, 0.008), mat_idx=0, bevel_w=0.0015)
+    add_box(bm_fr, (+0.116, 0.006, 0.016), (0.010, 0.154, 0.008), mat_idx=0, bevel_w=0.0015)
+    # Bottom veth/netns connector collar sitting at Z = 0.000..0.014
+    add_cyl(bm_fr, (0.0, 0.0, 0.007), radius=0.022, depth=0.014, segments=16, mat_idx=0)
+    finalize_obj(f"{name_prefix}CT_Runtime_Frame", bm_fr, [fmat], smooth=False, parent=root)
+
+    # 3. CT_Screen: front UV OLED panel tilted 10 deg upward for crisp elevated camera readability
+    bm_sc = bmesh.new()
+    sw, sh = 0.208, 0.112
+    tilt = math.radians(10.0)
+    cy, cz = -0.073, 0.081
+    hw, hh = sw * 0.5, sh * 0.5
+    dy_top = hh * math.sin(tilt)
+    dz_top = hh * math.cos(tilt)
+    add_uv_quad(
+        bm_sc,
+        [
+            (-hw, cy - dy_top, cz - dz_top),
+            (+hw, cy - dy_top, cz - dz_top),
+            (+hw, cy + dy_top, cz + dz_top),
+            (-hw, cy + dy_top, cz + dz_top),
+        ],
+        mat_idx=0,
+    )
+    finalize_obj(f"{name_prefix}CT_Screen", bm_sc, [MAT_CT_SCREEN_UV], smooth=False, parent=root)
+
+    # 4. CT_Status_LED: top-right corner indicator dot
+    bm_led = bmesh.new()
+    add_box(bm_led, (0.094, -0.068, 0.150), (0.018, 0.010, 0.007), mat_idx=0)
+    finalize_obj(f"{name_prefix}CT_Status_LED", bm_led, [MAT_GREEN_GLOW], smooth=False, parent=root)
+
+    make_empty(f"{name_prefix}Anchor_CT_Net", (0.0, 0.0, 0.0), parent=root)
+    return root
+
+
+# ---------------------------------------------------------------------------
 # Execute selected TARGET_MODE
 # ---------------------------------------------------------------------------
 if TARGET_MODE == "host_pc":
@@ -572,10 +636,12 @@ elif TARGET_MODE == "vm_node":
 elif TARGET_MODE == "vswitch":
     build_vswitch_unit()
     setup_studio(cam_loc=(0.24, -0.36, 0.24), cam_target=(0.0, 0.0, 0.024), floor_radius=0.40)
+elif TARGET_MODE == "container_unit":
+    build_container_unit()
+    setup_studio(cam_loc=(0.25, -0.38, 0.22), cam_target=(0.0, 0.0, 0.080), floor_radius=0.38)
 elif TARGET_MODE == "hero_scene":
-    # Complete studio showcase: Open Host PC + 5 vSwitches + 3 VMs + colored virtual cables
+    # Complete 4-layer studio showcase: Open Host PC + 4 vSwitches + 3 VMs + 2 containers above VM1
     build_host_pc(offset=(0.0, 0.0, 0.0), open_side_panel=True)
-    # 5 vSwitches arranged cleanly above Host PC at Z = 0.62
     sw_defs = [
         ("VMnet0_", (-0.42, 0.08, 0.60), MAT_CYAN_GLOW),
         ("VMnet8_", (-0.14, 0.08, 0.60), MAT_GREEN_GLOW),
@@ -584,18 +650,16 @@ elif TARGET_MODE == "hero_scene":
     ]
     for pref, pos, mat in sw_defs:
         build_vswitch_unit(name_prefix=pref, offset=pos, led_mat=mat)
-        # Uplink cable down into Host OS Hypervisor
         make_tube(
             f"Cable_{pref}Up",
             [pos, (pos[0] * 0.65, 0.06, 0.53), (pos[0] * 0.35, 0.02, 0.48)],
             radius=0.0055,
             mat=mat,
         )
-    # 3 VMs floating cleanly above vSwitches at Z = 0.86
     vm_defs = [
-        ("VM1_", (-0.34, -0.02, 0.84), (-0.14, 0.05, 0.64), MAT_GREEN_GLOW),
+        ("VM1_", (-0.36, -0.02, 0.84), (-0.14, 0.05, 0.64), MAT_GREEN_GLOW),
         ("VM2_", ( 0.00, -0.02, 0.84), (-0.42, 0.05, 0.64), MAT_CYAN_GLOW),
-        ("VM3_", ( 0.34, -0.02, 0.84), ( 0.14, 0.05, 0.64), MAT_PURPLE_GLOW),
+        ("VM3_", ( 0.36, -0.02, 0.84), ( 0.14, 0.05, 0.64), MAT_PURPLE_GLOW),
     ]
     for pref, vpos, spos, mat in vm_defs:
         build_vm_node(name_prefix=pref, offset=vpos, led_mat=mat)
@@ -605,7 +669,13 @@ elif TARGET_MODE == "hero_scene":
             radius=0.006,
             mat=mat,
         )
-    setup_studio(cam_loc=(0.82, -1.35, 0.92), cam_target=(0.0, 0.0, 0.48), floor_radius=1.15, lens=42.0)
+    # Layer 4 showcase: 2 containers above VM1 (Docker + Podman)
+    build_container_unit(name_prefix="CT1_", offset=(-0.50, -0.02, 1.14), frame_mat=MAT_SKY_GLOW)
+    build_container_unit(name_prefix="CT2_", offset=(-0.22, -0.02, 1.14), frame_mat=MAT_PURPLE_GLOW)
+    make_tube("Cable_CT1", [(-0.50, -0.02, 1.14), (-0.42, -0.02, 1.09), (-0.36, -0.02, 1.04)], radius=0.0045, mat=MAT_SKY_GLOW)
+    make_tube("Cable_CT2", [(-0.22, -0.02, 1.14), (-0.30, -0.02, 1.09), (-0.36, -0.02, 1.04)], radius=0.0045, mat=MAT_PURPLE_GLOW)
+
+    setup_studio(cam_loc=(1.18, -2.25, 1.24), cam_target=(-0.04, 0.0, 0.62), floor_radius=1.22, lens=35.0)
 
 bpy.ops.file.pack_all()
-print(f"VMware asset build complete: mode={TARGET_MODE}, for_glb={FOR_GLB_EXPORT}")
+print(f"VMware/Multi-HV asset build complete: mode={TARGET_MODE}, for_glb={FOR_GLB_EXPORT}")

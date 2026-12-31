@@ -1,17 +1,23 @@
 /**
- * Interactive UI Controller for VMware Workstation Pro 3D Simulator
- * Handles VM roster, 6 network adapter modes, Multi-NIC Router VM,
- * Virtual Network Editor, live 3D Ping/TCP packet testing, dock controls, and gallery modal.
+ * Interactive UI Controller for Multi-Hypervisor & Container Networking 3D Simulator
+ * Handles:
+ *  - Hypervisor Switcher (VMware / Hyper-V / KVM)
+ *  - VM & Container chips + detailed Inspector cards
+ *  - Context-aware Virtual Switch / libvirt Network Editor
+ *  - Dynamic Reachability Matrix
+ *  - Live 3D Ping / TCP / 2-level DNAT port testing
  */
 
 import * as THREE from "three";
-import { MODE_META, HOST_INFO } from "../state/networkStore.js";
+import { CONTAINER_RUNTIMES, HOST_INFO } from "../state/networkStore.js";
 import { simulatePacket } from "../sim/packetRouter.js";
 
 export class UiController {
-  constructor(store, scene3d) {
+  constructor(store, scene3d, hooks = {}) {
     this.store = store;
     this.scene3d = scene3d;
+    this.builder = hooks.builder || null;
+    this.onInspectorToggle = hooks.onInspectorToggle || null;
 
     this.inspector = document.getElementById("inspector");
     this.btnInspectorToggle = document.getElementById("btn-inspector-toggle");
@@ -19,14 +25,25 @@ export class UiController {
     this.btnMobileSheet = document.getElementById("btn-mobile-sheet");
     this.mobileSheetLabel = document.getElementById("mobile-sheet-label");
 
-    this.btnAddVmTop = document.getElementById("btn-add-vm-top");
-    this.btnAddVm = document.getElementById("btn-add-vm");
+    this.brandBadge = document.getElementById("brand-badge");
+    this.brandTitle = document.getElementById("brand-title");
+    this.brandSubtitle = document.getElementById("brand-subtitle");
+    this.docsLink = document.getElementById("docs-link");
+    this.tabVnetLabel = document.getElementById("tab-vnet-label");
+    this.vnetEditorHeading = document.getElementById("vnet-editor-heading");
+    this.matrixHeading = document.getElementById("matrix-heading");
+    this.matrixTbody = document.getElementById("matrix-tbody");
+    this.matrixNote = document.getElementById("matrix-note");
+
     this.vmCountBadge = document.getElementById("vm-count-badge");
     this.vmChipsEl = document.getElementById("vm-chips");
+    this.ctChipsEl = document.getElementById("ct-chips");
+    this.btnAddCtQuick = document.getElementById("btn-add-ct-quick");
     this.entityDetailEl = document.getElementById("entity-detail");
 
     this.pingSrcEl = document.getElementById("ping-src");
     this.pingDstEl = document.getElementById("ping-dst");
+    this.pingPortEl = document.getElementById("ping-port");
     this.btnSendPacket = document.getElementById("btn-send-packet");
     this.pingResultBox = document.getElementById("ping-result-box");
 
@@ -43,18 +60,30 @@ export class UiController {
     this.labelsLayer = document.getElementById("labels-layer");
     this.labelEls = new Map();
 
-    // Auto-collapse inspector on mobile (<960px) so 3D scene has full breathing room
+    // Auto-collapse inspector on mobile (<960px)
     if (window.innerWidth < 960) {
       this.inspector.classList.add("collapsed");
-    } else {
-      this.scene3d.updateCameraViewportOffset(356);
     }
 
     this._bindEvents();
     this.renderAll();
   }
 
+  setInspectorOpen(open) {
+    this.inspector.classList.toggle("collapsed", !open);
+    this.btnMobileSheet.classList.toggle("hidden-by-open", open);
+    if (this.onInspectorToggle) this.onInspectorToggle(open);
+  }
+
   _bindEvents() {
+    // Hypervisor Switcher (desktop + mobile synchronized)
+    document.querySelectorAll("[data-hv]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const hvId = btn.dataset.hv;
+        this.store.setHypervisor(hvId);
+      });
+    });
+
     // Inspector tabs
     document.querySelectorAll(".itab").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -70,27 +99,22 @@ export class UiController {
       });
     });
 
-    // Inspector open/close + desktop camera offset compensation
-    const setInspectorOpen = (open) => {
-      this.inspector.classList.toggle("collapsed", !open);
-      this.btnMobileSheet.classList.toggle("hidden-by-open", open);
-      this.scene3d.updateCameraViewportOffset(open ? 356 : 0);
-    };
-
+    // Inspector open/close
     this.btnInspectorToggle.addEventListener("click", () => {
-      setInspectorOpen(this.inspector.classList.contains("collapsed"));
+      this.setInspectorOpen(this.inspector.classList.contains("collapsed"));
     });
-    this.btnInspectorClose.addEventListener("click", () => setInspectorOpen(false));
-    this.btnMobileSheet.addEventListener("click", () => setInspectorOpen(true));
+    this.btnInspectorClose.addEventListener("click", () => this.setInspectorOpen(false));
+    this.btnMobileSheet.addEventListener("click", () => this.setInspectorOpen(true));
 
-    // Add VM buttons (top bar + inside inspector)
-    const handleAddVm = () => {
-      const vm = this.store.addVm();
-      if (!vm) return;
-      this.scene3d.tweenToPreset("overview", 550);
-    };
-    this.btnAddVmTop.addEventListener("click", handleAddVm);
-    this.btnAddVm.addEventListener("click", handleAddVm);
+    // Quick add container button inside inspector
+    this.btnAddCtQuick?.addEventListener("click", () => {
+      if (this.builder) {
+        if (this.store.selectedEntity?.type === "vm") {
+          this.builder.ctDraft.vmId = this.store.selectedEntity.id;
+        }
+        this.builder.open("ct");
+      }
+    });
 
     // Send 3D test packet
     this.btnSendPacket.addEventListener("click", () => this.runPacketTest());
@@ -163,9 +187,9 @@ export class UiController {
   runPacketTest() {
     const src = this.pingSrcEl.value;
     const dst = this.pingDstEl.value;
-    const res = simulatePacket(this.store, src, dst);
+    const portVal = this.pingPortEl?.value ? Number(this.pingPortEl.value) : null;
+    const res = simulatePacket(this.store, src, dst, portVal);
 
-    // Update lastPing badge on source VM OLED screen
     if (src.startsWith("vm")) {
       const vm = this.store.getVm(src);
       if (vm) {
@@ -193,40 +217,64 @@ export class UiController {
   }
 
   renderAll() {
+    const prof = this.store.profile;
     const count = this.store.vms.length;
     this.vmCountBadge.textContent = `${count}/6`;
-    this.btnAddVmTop.disabled = count >= 6;
-    this.btnAddVm.disabled = count >= 6;
+
+    // Sync topbar branding & hypervisor switcher pills
+    this.brandBadge.textContent = prof.shortBadge;
+    this.brandBadge.style.background = `linear-gradient(135deg, ${prof.accent}, #22c55e)`;
+    this.brandTitle.textContent = prof.name;
+    this.brandSubtitle.textContent = prof.subtitle;
+    if (this.docsLink) this.docsLink.href = prof.docsUrl;
+    if (this.tabVnetLabel) this.tabVnetLabel.textContent = prof.shortName === "VMware" ? "Virtual Network Editor" : prof.editorTitle;
+    if (this.vnetEditorHeading) this.vnetEditorHeading.textContent = prof.editorTitle;
+    if (this.matrixHeading) this.matrixHeading.textContent = `Matice dosažitelnosti (${prof.shortName})`;
+
+    document.querySelectorAll("[data-hv]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.hv === this.store.hypervisor);
+    });
 
     this.renderVmChips();
+    this.renderCtChips();
     this.renderEntityDetail();
     this.renderPingSelectors();
     this.renderVnetEditor();
+    this.renderMatrix();
     this.renderNatTable();
     this.updateMobilePill();
   }
 
   updateMobilePill() {
     const sel = this.store.selectedEntity;
+    if (sel?.type === "container") {
+      const ct = this.store.getContainer(sel.id);
+      if (ct) {
+        const rt = CONTAINER_RUNTIMES[ct.runtime] || CONTAINER_RUNTIMES.docker;
+        this.mobileSheetLabel.textContent = `${ct.name} • ${rt.short} ▲`;
+        return;
+      }
+    }
     if (sel?.type === "vm") {
       const vm = this.store.getVm(sel.id);
       if (vm) {
-        const meta = MODE_META[vm.nic1.mode] || MODE_META.nat;
+        const meta = this.store.getModeMeta(vm.nic1.mode);
         this.mobileSheetLabel.textContent = `${vm.name} • ${meta.short} ▲`;
         return;
       }
     }
-    this.mobileSheetLabel.textContent = `VMware Inspektor (${this.store.vms.length} VM) ▲`;
+    this.mobileSheetLabel.textContent = `${this.store.profile.shortName} (${this.store.vms.length} VM • ${this.store.containers.length} CT) ▲`;
   }
 
   renderVmChips() {
     this.vmChipsEl.innerHTML = "";
     if (this.store.vms.length === 0) {
-      this.vmChipsEl.innerHTML = `<span class="muted-note">Žádné VM neběží — klikni na „+ Přidat VM“.</span>`;
+      this.vmChipsEl.innerHTML = `<span class="muted-note">Žádné VM — klikni nahoře na „+ Stavět“.</span>`;
       return;
     }
     for (const vm of this.store.vms) {
-      const meta = MODE_META[vm.nic1.mode] || MODE_META.nat;
+      const meta = this.store.getModeMeta(vm.nic1.mode);
+      const ctCount = this.store.getContainersForVm(vm.id).length;
       const active = this.store.selectedEntity?.type === "vm" && this.store.selectedEntity.id === vm.id;
       const btn = document.createElement("button");
       btn.type = "button";
@@ -234,10 +282,34 @@ export class UiController {
       btn.innerHTML = `
         <span class="dot" style="background:${meta.color}"></span>
         <span>${vm.name}</span>
-        <span class="sub">${meta.short}${vm.isRouter ? " +R" : ""}</span>
+        <span class="sub">${meta.short}${vm.isRouter ? " +R" : ""}${ctCount ? ` • ${ctCount}CT` : ""}</span>
       `;
       btn.addEventListener("click", () => this.store.selectEntity("vm", vm.id));
       this.vmChipsEl.appendChild(btn);
+    }
+  }
+
+  renderCtChips() {
+    if (!this.ctChipsEl) return;
+    this.ctChipsEl.innerHTML = "";
+    if (this.store.containers.length === 0) return;
+
+    for (const ct of this.store.containers) {
+      const rt = CONTAINER_RUNTIMES[ct.runtime] || CONTAINER_RUNTIMES.docker;
+      const parentVm = this.store.getVm(ct.vmId);
+      const active = this.store.selectedEntity?.type === "container" && this.store.selectedEntity.id === ct.id;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `ct-chip${active ? " active" : ""}`;
+      btn.style.setProperty("--ct-col", rt.color);
+      const portBadge = ct.ports?.length ? `:${ct.ports[0].vmPort || ct.ports[0].ctPort}` : ct.netMode;
+      btn.innerHTML = `
+        <span class="dot" style="background:${rt.color}"></span>
+        <span>${ct.name}</span>
+        <span class="sub">${parentVm?.name || ct.vmId} • ${portBadge}</span>
+      `;
+      btn.addEventListener("click", () => this.store.selectEntity("container", ct.id));
+      this.ctChipsEl.appendChild(btn);
     }
   }
 
@@ -245,13 +317,60 @@ export class UiController {
     const sel = this.store.selectedEntity;
     if (!sel) return;
 
+    // 1. Selected Container Detail Card
+    if (sel.type === "container") {
+      const ct = this.store.getContainer(sel.id);
+      if (!ct) return;
+      const rt = CONTAINER_RUNTIMES[ct.runtime] || CONTAINER_RUNTIMES.docker;
+      const parentVm = this.store.getVm(ct.vmId);
+      const cli = this.store.generateContainerCliPreview(ct);
+      const portsText = ct.netMode === "none"
+        ? "— (izolováno)"
+        : ct.netMode === "host"
+        ? (ct.ports?.map((p) => `VM :${p.ctPort}/${p.proto} (host netns)`).join(", ") || "Sdíleno s VM")
+        : ct.netMode === "macvlan" || ct.netMode === "vm-br0"
+        ? "Přímý L2 v síti VM"
+        : (ct.ports?.map((p) => `VM :${p.vmPort} → CT :${p.ctPort}/${p.proto}`).join(", ") || "Bez -p mapování");
+
+      this.entityDetailEl.innerHTML = `
+        <div class="detail-title-row">
+          <h3 style="display:flex;align-items:center;gap:7px">
+            <span class="dot" style="width:9px;height:9px;border-radius:50%;background:${rt.color}"></span>
+            ${ct.name} <span style="font-weight:500;color:#94a3b8;font-size:12px">${rt.short}</span>
+          </h3>
+          <button id="btn-del-ct" type="button" class="btn-mini btn-danger">Smazat</button>
+        </div>
+
+        <div class="kv-grid">
+          <span class="kv-k">Hostitel (VM)</span><span class="kv-v">${parentVm ? `${parentVm.name} (${parentVm.nic1.ip})` : ct.vmId}</span>
+          <span class="kv-k">Image / Šablona</span><span class="kv-v">${ct.image}</span>
+          <span class="kv-k">Síťový režim</span><span class="kv-v">${ct.netMode}${ct.podName ? ` (Pod: ${ct.podName})` : ""}</span>
+          <span class="kv-k">IPv4 / stav</span><span class="kv-v">${ct.ip}</span>
+          <span class="kv-k">Port mapping</span><span class="kv-v">${portsText}</span>
+          <span class="kv-k">MAC adresa</span><span class="kv-v">${ct.mac}</span>
+        </div>
+
+        <div class="cli-box" style="margin-top:8px">
+          <div class="cli-head"><span>Příkaz kontejneru</span></div>
+          <pre class="cli-code">${cli.replace(/</g, "&lt;")}</pre>
+        </div>
+        ${parentVm ? `<button id="btn-sel-parent-vm" type="button" class="btn-mini" style="margin-top:8px">↑ Přejít na mateřskou ${parentVm.name}</button>` : ""}
+      `;
+
+      this.entityDetailEl.querySelector("#btn-del-ct")?.addEventListener("click", () => this.store.removeContainer(ct.id));
+      this.entityDetailEl.querySelector("#btn-sel-parent-vm")?.addEventListener("click", () => this.store.selectEntity("vm", parentVm.id));
+      return;
+    }
+
+    // 2. Selected VM Detail Card
     if (sel.type === "vm") {
       const vm = this.store.getVm(sel.id);
       if (!vm) return;
       const nic = vm.nic1;
-      const meta = MODE_META[nic.mode] || MODE_META.nat;
+      const meta = this.store.getModeMeta(nic.mode);
+      const hostedCts = this.store.getContainersForVm(vm.id);
 
-      const modeButtons = Object.values(MODE_META)
+      const modeButtons = Object.values(this.store.modes)
         .map(
           (m) => `
           <button type="button" class="mode-btn${nic.mode === m.id ? " active" : ""}" data-set-mode="${m.id}" style="--mode-col:${m.color}">
@@ -268,19 +387,20 @@ export class UiController {
         </div>
         <p class="muted-note">${meta.desc}</p>
 
-        <div class="block-head" style="margin-top:6px"><h2>Network Adapter 1 (Režim VMware)</h2></div>
+        <div class="block-head" style="margin-top:6px"><h2>Network Adapter 1 (${this.store.profile.shortName})</h2></div>
         <div class="mode-grid">${modeButtons}</div>
 
         <div class="kv-grid">
           <span class="kv-k">IPv4 adresa</span><span class="kv-v">${nic.ip}</span>
           <span class="kv-k">Default Gateway</span><span class="kv-v">${nic.gateway || "— (bez brány)"}</span>
-          <span class="kv-k">MAC (VMware OUI)</span><span class="kv-v">${nic.mac}</span>
+          <span class="kv-k">MAC (${this.store.profile.macOui})</span><span class="kv-v">${nic.mac}</span>
           <span class="kv-k">Linka / Stav</span><span class="kv-v">${nic.status} • ${nic.note}</span>
-          ${vm.nic2 ? `<span class="kv-k">NIC2 (LAN-Lab-A)</span><span class="kv-v">${vm.nic2.ip} /24 (GW+DHCP)</span>` : ""}
+          <span class="kv-k">Kontejnery</span><span class="kv-v">${hostedCts.length}/4 běžících</span>
+          ${vm.nic2 ? `<span class="kv-k">NIC2 (L2 Seg)</span><span class="kv-v">${vm.nic2.ip} /24 (GW+DHCP)</span>` : ""}
         </div>
 
         ${
-          nic.mode === "bridged"
+          meta.role === "external" && this.store.hypervisor === "vmware"
             ? `<label class="toggle-row">
                  <span>Replicate physical network connection state</span>
                  <input id="chk-replicate" type="checkbox" ${nic.replicatePhysicalState ? "checked" : ""} />
@@ -289,7 +409,7 @@ export class UiController {
         }
 
         ${
-          nic.mode === "lan-segment" || nic.status === "APIPA"
+          meta.role === "isolated-l2" || nic.status === "APIPA"
             ? `<div class="static-ip-row">
                  <input id="inp-static-ip" type="text" placeholder="Statická IP (např. 172.16.10.${10 + vm.num})" value="${nic.staticIp || ""}" />
                  <button id="btn-apply-static" type="button" class="btn-mini btn-accent">Nastavit IP</button>
@@ -298,7 +418,7 @@ export class UiController {
         }
 
         <label class="toggle-row" style="margin-top:4px;border-top:1px solid rgba(148,163,184,0.12);padding-top:8px">
-          <span><strong>Multi-NIC Router VM</strong> (NIC2 = LAN-Lab-A + DHCP)</span>
+          <span><strong>Multi-NIC Router VM</strong> (NIC2 = izolovaný L2)</span>
           <input id="chk-router-vm" type="checkbox" ${vm.isRouter ? "checked" : ""} />
         </label>
       `;
@@ -320,6 +440,7 @@ export class UiController {
       return;
     }
 
+    // 3. Selected vSwitch Detail Card
     if (sel.type === "vswitch") {
       const vn = this.store.vnets[sel.id];
       if (!vn) return;
@@ -330,47 +451,46 @@ export class UiController {
         <div class="kv-grid">
           <span class="kv-k">Podsíť</span><span class="kv-v">${vn.cidr ? `${vn.subnet}/${vn.cidr}` : vn.subnet}</span>
           <span class="kv-k">Gateway</span><span class="kv-v">${vn.gateway || "—"}</span>
-          <span class="kv-k">VMware DHCP</span><span class="kv-v">${vn.externalDhcp ? "Fyzický LAN Router" : vn.dhcp ? "Zapnuto" : "Vypnuto"}</span>
-          <span class="kv-k">Host Adaptér</span><span class="kv-v">${vn.hostAdapter ? `Zapnut (${vn.hostIp})` : "Odpojen"}</span>
+          <span class="kv-k">DHCP služba</span><span class="kv-v">${vn.externalDhcp ? "Fyzický LAN Router" : vn.dhcp ? "Zapnuto" : "Vypnuto"}</span>
+          <span class="kv-k">Host adaptér</span><span class="kv-v">${vn.hostAdapter ? `Zapnut (${vn.hostIp || "eth0"})` : "Odpojen"}</span>
         </div>
-        <p class="muted-note">Podrobné přepínače (DHCP, Host Virtual Adapter, Port Forwarding) najdeš v záložce <strong>Virtual Network Editor</strong>.</p>
+        <p class="muted-note">Všechny pokročilé přepínače najdeš v záložce <strong>${this.store.profile.editorTitle}</strong>.</p>
       `;
       return;
     }
 
-    // Physical infrastructure nodes (Host PC, Router, NAS, Internet)
+    // 4. Physical infrastructure nodes
     const infoMap = {
       host: {
-        title: "Host PC • VMware Workstation Pro",
-        desc: "Fyzický počítač s operačním systémem a Type-2 hypervizorem VMware Workstation Pro. Obsahuje fyzickou PCIe kartu eth0 (192.168.1.10) a virtuální síťové adaptéry VMnet1/VMnet8.",
+        title: `Host PC • ${this.store.profile.name}`,
+        desc: this.store.profile.deckSub,
         rows: [
           ["Fyzická pNIC", HOST_INFO.physicalNic],
           ["Fyzická IP", `${HOST_INFO.physicalIp} /24`],
-          ["Fyzická MAC", HOST_INFO.physicalMac],
+          ["MAC OUI (VM)", `${this.store.profile.macOui}:xx:xx:xx`],
           ["Stav eth0", this.store.physicalLinkUp ? "LINK UP (1000 Mbps)" : "LINK DOWN (Odpojeno)"],
         ],
       },
       router: {
         title: "Fyzický LAN Router (GW + DHCP)",
-        desc: "Domácí/školní LAN router (TP-Link TL-WR841N). Přiděluje IP adresy fyzickým zařízením i VM v režimu Bridged (VMnet0) a zajišťuje výstup na Internet.",
+        desc: "Domácí/školní LAN router. Přiděluje IP adresy fyzickým zařízením i VM v režimu Bridged / External / br0 / Macvtap.",
         rows: [
           ["LAN brána", `${HOST_INFO.routerIp} /24`],
           ["DHCP rozsah", "192.168.1.100 – .199"],
-          ["WAN uplink", "Připojeno k Internetu"],
+          ["KVM Routed", this.store.vnets.vmnet1?.staticRouteOnLanRouter ? "Statická routa OK" : "Bez statické routy"],
         ],
       },
       nas: {
         title: "Fyzický LAN Peer / NAS",
-        desc: "Další reálné zařízení ve fyzické síti LAN. Ideální cíl i zdroj testu — otestuj příchozí spojení „LAN NAS → VM“ u Bridged vs. NAT (s/bez Port Forwardingu).",
+        desc: "Ideální zdroj i cíl testu pro 2-úrovňový DNAT (zkus LAN NAS → ct1 na portu :8080 s zapnutým vs. vypnutým Port Forwardingem!).",
         rows: [
           ["IPv4 adresa", `${HOST_INFO.lanPeerIp} /24`],
           ["MAC adresa", HOST_INFO.lanPeerMac],
-          ["Služby", "SMB / Ping / Web test"],
         ],
       },
       internet: {
         title: "Internet / Veřejný DNS (8.8.8.8)",
-        desc: "Cíl za WAN rozhraním fyzického routeru. Dosáhnou na něj jen VM v režimu Bridged, NAT (přes VMware NAT Service) nebo z LAN Segmentu přes Multi-NIC Router VM.",
+        desc: "Cíl za WAN rozhraním fyzického routeru.",
         rows: [
           ["Veřejná IP", HOST_INFO.internetIp],
           ["Protokoly", "ICMP / HTTPS :443"],
@@ -392,7 +512,8 @@ export class UiController {
     const prevDst = this.pingDstEl.value;
 
     const srcOpts = [
-      ...this.store.vms.map((v) => ({ value: v.id, label: `${v.name} (${MODE_META[v.nic1.mode].short})` })),
+      ...this.store.vms.map((v) => ({ value: v.id, label: `${v.name} (${this.store.getModeMeta(v.nic1.mode).short})` })),
+      ...this.store.containers.map((c) => ({ value: c.id, label: `CT: ${c.name} (${c.vmId})` })),
       { value: "host", label: "Host PC (192.168.1.10)" },
       { value: "nas", label: "LAN NAS (192.168.1.50)" },
     ];
@@ -400,6 +521,7 @@ export class UiController {
       { value: "internet", label: "Internet (8.8.8.8)" },
       { value: "host", label: "Host PC" },
       { value: "nas", label: "LAN NAS (192.168.1.50)" },
+      ...this.store.containers.map((c) => ({ value: c.id, label: `CT: ${c.name} (${c.netMode})` })),
       ...this.store.vms.map((v) => ({ value: v.id, label: `${v.name} (${v.nic1.ip})` })),
     ];
 
@@ -411,114 +533,166 @@ export class UiController {
   }
 
   renderVnetEditor() {
+    const hv = this.store.hypervisor;
     const vn0 = this.store.vnets.vmnet0;
     const vn8 = this.store.vnets.vmnet8;
     const vn1 = this.store.vnets.vmnet1;
     const vn2 = this.store.vnets.vmnet2;
-    const natVms = this.store.vms.filter((v) => v.nic1.mode === "nat");
+    const vnL = this.store.vnets["lan-lab-a"];
+    const pf = this.store.portForwarding;
+    const pfVms = this.store.vms.filter((v) => {
+      const r = this.store.getModeMeta(v.nic1.mode).role;
+      return hv === "hyperv" ? r === "internal" : r === "nat";
+    });
 
-    this.vnetListEl.innerHTML = `
-      <div class="vnet-card">
-        <div class="vnet-card-head">
-          <span class="vnet-card-title"><span class="dot" style="background:${vn0.color};width:9px;height:9px;border-radius:50%"></span>VMnet0 • Bridged</span>
-          <span class="vnet-subnet">192.168.1.0/24</span>
-        </div>
-        <label class="toggle-row">
-          <span>Fyzický kabel Host eth0 připojen (Link UP)</span>
-          <input id="ve-phys-link" type="checkbox" ${this.store.physicalLinkUp ? "checked" : ""} />
-        </label>
-      </div>
-
-      <div class="vnet-card">
-        <div class="vnet-card-head">
-          <span class="vnet-card-title"><span class="dot" style="background:${vn8.color};width:9px;height:9px;border-radius:50%"></span>VMnet8 • NAT</span>
-          <span class="vnet-subnet">192.168.100.0/24 (GW .2)</span>
-        </div>
-        <label class="toggle-row">
-          <span>Use local DHCP service (.128–.254)</span>
-          <input id="ve-vmnet8-dhcp" type="checkbox" ${vn8.dhcp ? "checked" : ""} />
-        </label>
-        <label class="toggle-row">
-          <span>Connect a host virtual adapter (.1)</span>
-          <input id="ve-vmnet8-host" type="checkbox" ${vn8.hostAdapter ? "checked" : ""} />
-        </label>
-        <label class="toggle-row">
-          <span>NAT Port Forwarding (Host :8080 → VM :80)</span>
-          <input id="ve-vmnet8-pf" type="checkbox" ${vn8.portForwarding.enabled ? "checked" : ""} />
-        </label>
-        ${
-          vn8.portForwarding.enabled && natVms.length > 0
-            ? `<div class="field" style="margin-top:4px">
-                 <span>Cílová NAT VM pro port :8080</span>
-                 <select id="ve-vmnet8-pf-vm">
-                   ${natVms.map((v) => `<option value="${v.id}" ${vn8.portForwarding.vmId === v.id ? "selected" : ""}>${v.name} (${v.nic1.ip})</option>`).join("")}
+    const pfBlock = (label) => `
+      <label class="toggle-row">
+        <span>${label} (Host :${pf.hostPort} → ${pf.vmId?.toUpperCase() || "?"} :${pf.vmPort})</span>
+        <input id="ve-pf-enabled" type="checkbox" ${pf.enabled ? "checked" : ""} />
+      </label>
+      ${
+        pf.enabled && pfVms.length > 0
+          ? `<div class="b-row-2" style="margin-top:4px">
+               <label class="field"><span>Cílová VM</span>
+                 <select id="ve-pf-vm">
+                   ${pfVms.map((v) => `<option value="${v.id}" ${pf.vmId === v.id ? "selected" : ""}>${v.name}</option>`).join("")}
                  </select>
-               </div>`
-            : ""
-        }
-      </div>
-
-      <div class="vnet-card">
-        <div class="vnet-card-head">
-          <span class="vnet-card-title"><span class="dot" style="background:${vn1.color};width:9px;height:9px;border-radius:50%"></span>VMnet1 • Host-Only</span>
-          <span class="vnet-subnet">192.168.200.0/24</span>
-        </div>
-        <label class="toggle-row">
-          <span>Use local DHCP service (.128–.254)</span>
-          <input id="ve-vmnet1-dhcp" type="checkbox" ${vn1.dhcp ? "checked" : ""} />
-        </label>
-        <label class="toggle-row">
-          <span>Connect a host virtual adapter (.1)</span>
-          <input id="ve-vmnet1-host" type="checkbox" ${vn1.hostAdapter ? "checked" : ""} />
-        </label>
-      </div>
-
-      <div class="vnet-card">
-        <div class="vnet-card-head">
-          <span class="vnet-card-title"><span class="dot" style="background:${vn2.color};width:9px;height:9px;border-radius:50%"></span>VMnet2 • Custom</span>
-          <span class="vnet-subnet">10.10.2.0/24</span>
-        </div>
-        <label class="toggle-row">
-          <span>Use local DHCP service (.128–.254)</span>
-          <input id="ve-vmnet2-dhcp" type="checkbox" ${vn2.dhcp ? "checked" : ""} />
-        </label>
-        <label class="toggle-row">
-          <span>Connect a host virtual adapter (.1)</span>
-          <input id="ve-vmnet2-host" type="checkbox" ${vn2.hostAdapter ? "checked" : ""} />
-        </label>
-      </div>
-
-      <div class="vnet-card">
-        <div class="vnet-card-head">
-          <span class="vnet-card-title"><span class="dot" style="background:#f43f5e;width:9px;height:9px;border-radius:50%"></span>LAN-Lab-A • LAN Segment</span>
-          <span class="vnet-subnet">Privátní L2</span>
-        </div>
-        <p class="muted-note" style="margin-bottom:0">
-          Bez Host adaptéru a bez vestavěného DHCP. Komunikují jen VM přiřazené do tohoto segmentu (nebo přes Multi-NIC Router VM).
-        </p>
-      </div>
+               </label>
+               <label class="field"><span>Host :Port → VM :Port</span>
+                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                   <input id="ve-pf-hport" type="number" value="${pf.hostPort}" />
+                   <input id="ve-pf-vport" type="number" value="${pf.vmPort}" />
+                 </div>
+               </label>
+             </div>`
+          : ""
+      }
     `;
 
+    if (hv === "vmware") {
+      this.vnetListEl.innerHTML = `
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn0.color};width:9px;height:9px;border-radius:50%"></span>${vn0.title}</span><span class="vnet-subnet">192.168.1.0/24</span></div>
+          <label class="toggle-row"><span>Fyzický kabel Host eth0 připojen (Link UP)</span><input id="ve-phys-link" type="checkbox" ${this.store.physicalLinkUp ? "checked" : ""} /></label>
+          <label class="toggle-row"><span>Promiscuous Mode (macvlan/br0)</span><input id="ve-promisc-0" type="checkbox" ${vn0.promiscuous ? "checked" : ""} /></label>
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn8.color};width:9px;height:9px;border-radius:50%"></span>${vn8.title}</span><span class="vnet-subnet">192.168.100.0/24</span></div>
+          <label class="toggle-row"><span>Use local DHCP service (.128–.254)</span><input id="ve-vmnet8-dhcp" type="checkbox" ${vn8.dhcp ? "checked" : ""} /></label>
+          <label class="toggle-row"><span>Connect a host virtual adapter (.1)</span><input id="ve-vmnet8-host" type="checkbox" ${vn8.hostAdapter ? "checked" : ""} /></label>
+          ${pfBlock("NAT Port Forwarding")}
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn1.color};width:9px;height:9px;border-radius:50%"></span>${vn1.title}</span><span class="vnet-subnet">192.168.200.0/24</span></div>
+          <label class="toggle-row"><span>Use local DHCP service</span><input id="ve-vmnet1-dhcp" type="checkbox" ${vn1.dhcp ? "checked" : ""} /></label>
+          <label class="toggle-row"><span>Connect a host virtual adapter (.1)</span><input id="ve-vmnet1-host" type="checkbox" ${vn1.hostAdapter ? "checked" : ""} /></label>
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn2.color};width:9px;height:9px;border-radius:50%"></span>${vn2.title}</span><span class="vnet-subnet">10.10.2.0/24</span></div>
+          <label class="toggle-row"><span>Use local DHCP service</span><input id="ve-vmnet2-dhcp" type="checkbox" ${vn2.dhcp ? "checked" : ""} /></label>
+          <label class="toggle-row"><span>Connect a host virtual adapter (.1)</span><input id="ve-vmnet2-host" type="checkbox" ${vn2.hostAdapter ? "checked" : ""} /></label>
+        </div>
+      `;
+    } else if (hv === "hyperv") {
+      this.vnetListEl.innerHTML = `
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn0.color};width:9px;height:9px;border-radius:50%"></span>${vn0.title}</span><span class="vnet-subnet">192.168.1.0/24</span></div>
+          <label class="toggle-row"><span>AllowManagementOS (sdílet pNIC s Host OS)</span><input id="ve-hv-mgmt" type="checkbox" ${vn0.allowManagementOs !== false ? "checked" : ""} /></label>
+          <label class="toggle-row"><span>Enable MAC Address Spoofing (macvlan)</span><input id="ve-promisc-0" type="checkbox" ${vn0.promiscuous ? "checked" : ""} /></label>
+          <label class="toggle-row"><span>Fyzický kabel eth0 připojen</span><input id="ve-phys-link" type="checkbox" ${this.store.physicalLinkUp ? "checked" : ""} /></label>
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn8.color};width:9px;height:9px;border-radius:50%"></span>${vn8.title}</span><span class="vnet-subnet">172.24.160.0/20</span></div>
+          <p class="muted-note" style="margin-bottom:0">HNS Default Switch má WinNAT &amp; mini-DHCP, ale <strong>nemá GUI port-forwarding</strong>. Pro stabilní mapování portů zapni <code>New-NetNat</code> na Internal Switch níže.</p>
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn1.color};width:9px;height:9px;border-radius:50%"></span>${vn1.title}</span><span class="vnet-subnet">192.168.150.0/24</span></div>
+          <label class="toggle-row"><span>Zapnout <code>New-NetNat</code> (WinNAT ven)</span><input id="ve-hv-netnat" type="checkbox" ${vn1.enableNetNat ? "checked" : ""} /></label>
+          ${vn1.enableNetNat ? pfBlock("Add-NetNatStaticMapping") : `<p class="muted-note" style="margin-bottom:0">Bez DHCP — přiděl statickou IP nebo zapni New-NetNat.</p>`}
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn2.color};width:9px;height:9px;border-radius:50%"></span>${vn2.title}</span><span class="vnet-subnet">L2 Privátní</span></div>
+          <p class="muted-note" style="margin-bottom:0">Čistě VM ↔ VM bez vEthernet adaptéru na Host OS.</p>
+        </div>
+      `;
+    } else {
+      // KVM / libvirt
+      this.vnetListEl.innerHTML = `
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn0.color};width:9px;height:9px;border-radius:50%"></span>${vn0.title}</span><span class="vnet-subnet">192.168.1.0/24</span></div>
+          <label class="toggle-row"><span>Fyzický kabel Host eth0 připojen</span><input id="ve-phys-link" type="checkbox" ${this.store.physicalLinkUp ? "checked" : ""} /></label>
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn8.color};width:9px;height:9px;border-radius:50%"></span>${vn8.title}</span><span class="vnet-subnet">192.168.122.0/24</span></div>
+          <label class="toggle-row"><span>dnsmasq DHCP/DNS</span><input id="ve-vmnet8-dhcp" type="checkbox" ${vn8.dhcp ? "checked" : ""} /></label>
+          ${pfBlock("nftables DNAT pravidlo")}
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vn1.color};width:9px;height:9px;border-radius:50%"></span>${vn1.title}</span><span class="vnet-subnet">192.168.130.0/24</span></div>
+          <label class="toggle-row"><span>Statická routa na LAN routeru (via .10)</span><input id="ve-kvm-route" type="checkbox" ${vn1.staticRouteOnLanRouter ? "checked" : ""} /></label>
+          <p class="muted-note" style="margin-bottom:0">Routed režim nepoužívá NAT! Bez zpětné routy <code>192.168.130.0/24 via 192.168.1.10</code> paket ztratí odpověď.</p>
+        </div>
+        <div class="vnet-card">
+          <div class="vnet-card-head"><span class="vnet-card-title"><span class="dot" style="background:${vnL.color};width:9px;height:9px;border-radius:50%"></span>${vnL.title}</span><span class="vnet-subnet">eth0 direct</span></div>
+          <label class="field">
+            <span>Macvtap mode (VM ↔ Host je v jádře vždy BLOKOVÁN!)</span>
+            <select id="ve-kvm-macvtap">
+              <option value="bridge" ${vnL.macvtapMode === "bridge" ? "selected" : ""}>bridge (VM ↔ VM povoleno)</option>
+              <option value="vepa" ${vnL.macvtapMode === "vepa" ? "selected" : ""}>vepa (vyžaduje hairpin switch)</option>
+              <option value="private" ${vnL.macvtapMode === "private" ? "selected" : ""}>private (VM ↔ VM blokováno)</option>
+            </select>
+          </label>
+        </div>
+      `;
+    }
+
+    // Bind editor controls
     this.vnetListEl.querySelector("#ve-phys-link")?.addEventListener("change", (e) => this.store.setPhysicalLinkUp(e.target.checked));
+    this.vnetListEl.querySelector("#ve-promisc-0")?.addEventListener("change", (e) => this.store.updateVnet("vmnet0", { promiscuous: e.target.checked }));
+    this.vnetListEl.querySelector("#ve-hv-mgmt")?.addEventListener("change", (e) => this.store.updateVnet("vmnet0", { allowManagementOs: e.target.checked }));
+    this.vnetListEl.querySelector("#ve-hv-netnat")?.addEventListener("change", (e) => this.store.updateVnet("vmnet1", { enableNetNat: e.target.checked }));
+    this.vnetListEl.querySelector("#ve-kvm-route")?.addEventListener("change", (e) => this.store.updateVnet("vmnet1", { staticRouteOnLanRouter: e.target.checked }));
+    this.vnetListEl.querySelector("#ve-kvm-macvtap")?.addEventListener("change", (e) => this.store.updateVnet("lan-lab-a", { macvtapMode: e.target.value }));
+
     this.vnetListEl.querySelector("#ve-vmnet8-dhcp")?.addEventListener("change", (e) => this.store.updateVnet("vmnet8", { dhcp: e.target.checked }));
     this.vnetListEl.querySelector("#ve-vmnet8-host")?.addEventListener("change", (e) => this.store.updateVnet("vmnet8", { hostAdapter: e.target.checked }));
-    this.vnetListEl.querySelector("#ve-vmnet8-pf")?.addEventListener("change", (e) => this.store.updatePortForwarding({ enabled: e.target.checked }));
-    this.vnetListEl.querySelector("#ve-vmnet8-pf-vm")?.addEventListener("change", (e) => this.store.updatePortForwarding({ vmId: e.target.value }));
     this.vnetListEl.querySelector("#ve-vmnet1-dhcp")?.addEventListener("change", (e) => this.store.updateVnet("vmnet1", { dhcp: e.target.checked }));
     this.vnetListEl.querySelector("#ve-vmnet1-host")?.addEventListener("change", (e) => this.store.updateVnet("vmnet1", { hostAdapter: e.target.checked }));
     this.vnetListEl.querySelector("#ve-vmnet2-dhcp")?.addEventListener("change", (e) => this.store.updateVnet("vmnet2", { dhcp: e.target.checked }));
     this.vnetListEl.querySelector("#ve-vmnet2-host")?.addEventListener("change", (e) => this.store.updateVnet("vmnet2", { hostAdapter: e.target.checked }));
+
+    this.vnetListEl.querySelector("#ve-pf-enabled")?.addEventListener("change", (e) => this.store.updatePortForwarding({ enabled: e.target.checked }));
+    this.vnetListEl.querySelector("#ve-pf-vm")?.addEventListener("change", (e) => this.store.updatePortForwarding({ vmId: e.target.value }));
+    this.vnetListEl.querySelector("#ve-pf-hport")?.addEventListener("change", (e) => this.store.updatePortForwarding({ hostPort: Number(e.target.value) || 8080 }));
+    this.vnetListEl.querySelector("#ve-pf-vport")?.addEventListener("change", (e) => this.store.updatePortForwarding({ vmPort: Number(e.target.value) || 8080 }));
+  }
+
+  renderMatrix() {
+    if (!this.matrixTbody) return;
+    const prof = this.store.profile;
+    this.matrixTbody.innerHTML = prof.matrix
+      .map(
+        (r) => `
+        <tr>
+          <td><span class="dot" style="background:${r.color}"></span>${r.label}</td>
+          <td class="${r.vmVm[0]}">${r.vmVm[1]}</td>
+          <td class="${r.vmHost[0]}">${r.vmHost[1]}</td>
+          <td class="${r.toLan[0]}">${r.toLan[1]}</td>
+          <td class="${r.fromLan[0]}">${r.fromLan[1]}</td>
+          <td class="${r.inet[0]}">${r.inet[1]}</td>
+        </tr>`
+      )
+      .join("");
+    if (this.matrixNote) this.matrixNote.textContent = prof.matrixNote;
   }
 
   renderNatTable() {
     if (this.store.natTable.length === 0) {
-      this.natTableWrap.innerHTML = `<span class="muted-note">Zatím žádný NAT překlad — odešli paket z NAT VM na Internet nebo zapni Port Forwarding.</span>`;
+      this.natTableWrap.innerHTML = `<span class="muted-note">Zatím žádný NAT překlad — odešli paket z NAT VM/kontejneru nebo zapni Port Forwarding.</span>`;
       return;
     }
     this.natTableWrap.innerHTML = this.store.natTable
-      .map(
-        (r) => `<div class="nat-row"><span>${r.inside}</span><span>→ ${r.outside}</span></div>`
-      )
+      .map((r) => `<div class="nat-row"><span>${r.inside}</span><span>→ ${r.outside}</span></div>`)
       .join("");
   }
 

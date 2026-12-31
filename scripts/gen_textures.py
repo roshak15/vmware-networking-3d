@@ -170,10 +170,31 @@ def gen_vswitch_default() -> None:
     img.save(OUT_DIR / "tex_vswitch_default.png")
 
 
+def gen_container_screen_default() -> None:
+    w, h = 384, 224
+    img = Image.new("RGBA", (w, h), (11, 18, 32, 255))
+    d = ImageDraw.Draw(img)
+
+    d.rectangle([0, 0, w, 50], fill=(18, 31, 52, 255))
+    d.rectangle([0, 47, w, 50], fill=(14, 165, 233, 255))
+    d.rounded_rectangle([12, 10, 118, 39], radius=7, fill=(14, 165, 233, 255))
+    d.text((22, 13), "DOCKER", fill=(5, 16, 28, 255), font=load_font(20, True))
+    d.text((130, 13), "ct1 • nginx", fill=(248, 250, 252, 255), font=load_font(22, True))
+
+    d.rounded_rectangle([14, 68, w - 14, 118], radius=10, fill=(12, 52, 74, 255), outline=(14, 165, 233, 255), width=3)
+    d.text((34, 80), "VM :8080  ->  :80/TCP", fill=(125, 211, 252, 255), font=load_font(24, True))
+
+    d.text((18, 138), "Síť: docker0 (bridge)", fill=(148, 163, 184, 255), font=load_font(20, True))
+    d.text((18, 172), "IP:  172.17.0.2 /16", fill=(226, 232, 240, 255), font=load_font(21, False))
+
+    img.save(OUT_DIR / "tex_container_screen_default.png")
+
+
 if __name__ == "__main__":
     gen_host_front()
     gen_host_mobo()
     gen_hypervisor_deck()
     gen_vm_screen_default()
     gen_vswitch_default()
-    print("GENERATED 5 VMWARE TEXTURES OK:", sorted(p.name for p in OUT_DIR.glob("*.png")))
+    gen_container_screen_default()
+    print("GENERATED 6 VMWARE TEXTURES OK:", sorted(p.name for p in OUT_DIR.glob("*.png")))
